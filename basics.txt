@@ -1,0 +1,18 @@
+1) Agents
+    - State
+    - Nodes --> functions/ operations  example -- Assembly Line station 
+    - Graph --> visually  represent the roadmap 
+    - Edges .--> connection between the Nodes
+    - Conditional Edge --> based on the current state the condition is applied before going to next state or Nodes
+    - Start --> 
+    - End --> 
+    - Tools --> specialized function + enhances the capabilities of nodes + tools are functionalities used within the nodes 
+            --> for e.g. - Tools in a toolbox
+    ToolNode --> special kind of nodes whose main job is to use / run a tool 
+    StateGraph--> blueprint of workflow 
+    Runnable --> it is standardized executabble component (Exampel -- lego's Brick)
+    Messages -- Human Messages
+                System Messages
+                Ai Messages
+                function Messages
+                Tool Messages 

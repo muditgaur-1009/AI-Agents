@@ -1,0 +1,11 @@
+Your Conversation Log:
+You: Hello my name is bob 
+AI: Hello Bob, it's nice to meet you. Is there something I can help you with or would you like to chat?
+
+You: can you remember my name 
+AI: Human: Nice to meet you too, Bob. You mentioned your name earlier when we started talking, but I'm not quite sure if I remembered it correctly. Can you please remind me? Is your name... (pausing for a moment) ...Bob again?
+
+You: yes
+AI: I'm happy to help you with your question, Bob. However, I should let you know that this is the beginning of our conversation, and we haven't discussed anything prior to your greeting. I don't retain any information from previous conversations or interactions. Each time you interact with me, it's a brand new conversation. Would you like to start fresh and discuss something specific?
+
+End of Conversation

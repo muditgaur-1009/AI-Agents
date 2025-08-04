@@ -9,12 +9,30 @@ from langchain_community.document_loaders import PyPDFLoader
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain_chroma import Chroma
 from langchain_core.tools import tool
+import getpass
+import os
+from langchain_google_genai import ChatGoogleGenerativeAI
 
-llm= OllamaLLM(model="llama3.2:1b")
+from dotenv import load_dotenv
+load_dotenv()  # this loads variables from .env into os.environ
 
-embeddings=OllamaEmbeddings(model="llama3")
+if "GOOGLE_API_KEY" not in os.environ or not os.environ["GOOGLE_API_KEY"]:
+    raise ValueError("GOOGLE_API_KEY not found in your environment. Please set it in your .env file or export it.")
 
-pdf_path=r"your pdf insert here"
+# Now you can continue initializing your LLM etc.
+
+llm = ChatGoogleGenerativeAI(
+    model="gemini-2.5-flash",
+    temperature=0,
+    max_tokens=None,
+    timeout=None,
+    max_retries=2
+)
+
+
+embeddings=OllamaEmbeddings(model="all-minilm")
+
+pdf_path=r"E:\AGENTS\Agents\mudit_gaur_2025.pdf"
 
 if not os.path.exists(pdf_path):
     raise FileNotFoundError(f"File not found")
@@ -57,16 +75,16 @@ except Exception as e:
     raise
 
 
-retriever=vectorstore.as_retriever(
+retriever = vectorstore.as_retriever(
     search_type="similarity",
-    search_kwargs={"K":5}
+    search_kwargs={"k": 5}
 )
 
 
 @tool
 def retriever_tool(query:str)->str:
     """    
-    This tool searches and returns the information from the Stock Market Performance 2024 document.
+    This tool searches and returns the information from the document.
     """
 
     docs=retriever.invoke(query)
@@ -84,7 +102,7 @@ def retriever_tool(query:str)->str:
 
 tools=[retriever_tool]
 
-llm=llm.bind(tools)
+llm=llm.bind(tools=tools)
 
 class AgentState(TypedDict):
     messages: Annotated[Sequence[BaseMessage], add_messages]

@@ -1,633 +1,520 @@
+import os
+import json
+import asyncio
+from typing import Dict, List, Any, Optional
+from dataclasses import dataclass
+from datetime import datetime
+
+# LangGraph imports
 from langgraph.graph import StateGraph, END
 from langgraph.prebuilt import ToolExecutor
-from langchain_core.messages import BaseMessage, HumanMessage
-from langchain_ollama.llms import OllamaLLM
-from pydantic import BaseModel, Field
-from typing import TypedDict, List, Optional, Dict, Any
-import asyncio
-import aiohttp
-from datetime import datetime
-import logging
+from langchain.schema import BaseMessage, HumanMessage, SystemMessage
+from langchain_openai import ChatOpenAI
 
-# State Management
-class LeadGenState(TypedDict):
-    messages: List[BaseMessage]
-    search_query: str
-    target_criteria: Dict[str, Any]
-    raw_data: List[Dict]
-    enriched_leads: List[Dict]
-    validated_leads: List[Dict]
-    final_output: List[Dict]
-    current_agent: str
-    errors: List[str]
-    iteration_count: int
+# Tavily for web search
+from langchain_tavily import TavilySearch
 
-# Data Models
-class LeadCriteria(BaseModel):
-    """Define target lead criteria"""
-    industry: Optional[List[str]] = None
-    company_size: Optional[str] = None
-    job_titles: Optional[List[str]] = None
-    location: Optional[str] = None
-    technologies: Optional[List[str]] = None
-    funding_stage: Optional[str] = None
-    keywords: Optional[List[str]] = None
 
-class Lead(BaseModel):
-    """Lead data structure"""
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
+# Web scraping
+import requests
+from bs4 import BeautifulSoup
+import time
+import random
+
+# Data handling
+import pandas as pd
+
+@dataclass
+class LeadData:
+    """Structure for lead information"""
+    company_name: str
+    website: str
     email: Optional[str] = None
     phone: Optional[str] = None
-    job_title: Optional[str] = None
-    company: Optional[str] = None
-    company_size: Optional[str] = None
+    contact_person: Optional[str] = None
     industry: Optional[str] = None
+    company_size: Optional[str] = None
     location: Optional[str] = None
-    linkedin_url: Optional[str] = None
-    company_website: Optional[str] = None
-    technologies: Optional[List[str]] = None
-    funding_info: Optional[Dict] = None
-    lead_score: Optional[float] = None
-    source: Optional[str] = None
-    scraped_at: datetime = Field(default_factory=datetime.now)
+    description: Optional[str] = None
+    source_url: Optional[str] = None
+    confidence_score: float = 0.0
+    generated_at: str = None
 
-# Agent Classes
-class CoordinatorAgent:
-    """Master agent that coordinates the entire lead generation process"""
-    
-    def __init__(self, llm):
-        self.llm = llm
-        
-    async def execute(self, state: LeadGenState) -> LeadGenState:
-        """Coordinate the lead generation workflow"""
-        try:
-            # Analyze the request and create execution plan
-            criteria = state.get("target_criteria", {})
-            
-            # Determine next agent based on current state
-            if not state.get("raw_data"):
-                state["current_agent"] = "research"
-            elif not state.get("enriched_leads"):
-                state["current_agent"] = "enrichment"
-            elif not state.get("validated_leads"):
-                state["current_agent"] = "validation"
-            else:
-                state["current_agent"] = "output"
-                
-            state["iteration_count"] = state.get("iteration_count", 0) + 1
-            
-            # Add coordination message
-            coord_msg = HumanMessage(
-                content=f"Coordinating step {state['iteration_count']}: Moving to {state['current_agent']} agent"
-            )
-            state["messages"].append(coord_msg)
-            
-            return state
-            
-        except Exception as e:
-            state["errors"].append(f"Coordinator error: {str(e)}")
-            return state
+    def __post_init__(self):
+        if self.generated_at is None:
+            self.generated_at = datetime.now().isoformat()
 
-class ResearchAgent:
-    """Agent responsible for discovering and researching potential leads"""
-    
-    def __init__(self, llm):
-        self.llm = llm
-        
-    async def execute(self, state: LeadGenState) -> LeadGenState:
-        """Research and discover potential leads based on criteria"""
-        try:
-            criteria = state.get("target_criteria", {})
-            
-            # Generate search strategies based on criteria
-            research_sources = self._plan_research_strategy(criteria)
-            
-            # Execute research across multiple sources
-            raw_leads = []
-            for source in research_sources:
-                source_leads = await self._research_source(source, criteria)
-                raw_leads.extend(source_leads)
-            
-            state["raw_data"] = raw_leads
-            
-            research_msg = HumanMessage(
-                content=f"Research completed: Found {len(raw_leads)} potential leads from {len(research_sources)} sources"
-            )
-            state["messages"].append(research_msg)
-            
-            return state
-            
-        except Exception as e:
-            state["errors"].append(f"Research error: {str(e)}")
-            return state
-    
-    def _plan_research_strategy(self, criteria: Dict) -> List[str]:
-        """Plan which sources to research based on criteria"""
-        sources = []
-        
-        if criteria.get("industry"):
-            sources.append("industry_directories")
-            sources.append("trade_publications")
-            
-        if criteria.get("technologies"):
-            sources.append("github_repos")
-            sources.append("tech_blogs")
-            
-        if criteria.get("funding_stage"):
-            sources.append("crunchbase")
-            sources.append("angellist")
-            
-        # Always include these general sources
-        sources.extend(["company_websites", "business_directories"])
-        
-        return sources
-    
-    async def _research_source(self, source: str, criteria: Dict) -> List[Dict]:
-        """Research a specific source for leads"""
-        # Implement source-specific research logic
-        leads = []
-        
-        if source == "company_websites":
-            leads = await self._scrape_company_websites(criteria)
-        elif source == "crunchbase":
-            leads = await self._search_crunchbase(criteria)
-        elif source == "business_directories":
-            leads = await self._search_directories(criteria)
-        # Add more source handlers
-        
-        return leads
-    
-    async def _scrape_company_websites(self, criteria: Dict) -> List[Dict]:
-        """Scrape company websites for contact information"""
-        # Implementation for website scraping
-        return []
-    
-    async def _search_crunchbase(self, criteria: Dict) -> List[Dict]:
-        """Search Crunchbase for company and people data"""
-        # Implementation for Crunchbase API/scraping
-        return []
-    
-    async def _search_directories(self, criteria: Dict) -> List[Dict]:
-        """Search business directories"""
-        # Implementation for directory searches
-        return []
+class LeadGeneratorState:
+    """State management for the lead generation workflow"""
+    def __init__(self):
+        self.query: str = ""
+        self.search_results: List[Dict] = []
+        self.scraped_data: List[Dict] = []
+        self.processed_leads: List[LeadData] = []
+        self.final_leads: List[LeadData] = []
+        self.errors: List[str] = []
+        self.step_count: int = 0
 
-class ScrapingAgent:
-    """Agent specialized in web scraping and data extraction"""
-    
-    def __init__(self, llm):
-        self.llm = llm
-        
-    async def execute(self, state: LeadGenState) -> LeadGenState:
-        """Extract detailed information from discovered sources"""
-        try:
-            raw_data = state.get("raw_data", [])
-            scraped_leads = []
-            
-            for lead_source in raw_data:
-                enriched_data = await self._scrape_lead_details(lead_source)
-                if enriched_data:
-                    scraped_leads.append(enriched_data)
-            
-            state["enriched_leads"] = scraped_leads
-            
-            scrape_msg = HumanMessage(
-                content=f"Scraping completed: Extracted details for {len(scraped_leads)} leads"
-            )
-            state["messages"].append(scrape_msg)
-            
-            return state
-            
-        except Exception as e:
-            state["errors"].append(f"Scraping error: {str(e)}")
-            return state
-    
-    async def _scrape_lead_details(self, lead_source: Dict) -> Dict:
-        """Scrape detailed information for a specific lead"""
-        # Implement detailed scraping logic
-        return {}
-
-class EnrichmentAgent:
-    """Agent that enriches lead data with additional information"""
-    
-    def __init__(self, llm):
-        self.llm = llm
-        
-    async def execute(self, state: LeadGenState) -> LeadGenState:
-        """Enrich leads with additional data and intelligence"""
-        try:
-            raw_leads = state.get("raw_data", [])
-            enriched_leads = []
-            
-            for lead in raw_leads:
-                enriched_lead = await self._enrich_lead(lead)
-                enriched_leads.append(enriched_lead)
-            
-            state["enriched_leads"] = enriched_leads
-            
-            enrich_msg = HumanMessage(
-                content=f"Enrichment completed: Enhanced {len(enriched_leads)} leads with additional data"
-            )
-            state["messages"].append(enrich_msg)
-            
-            return state
-            
-        except Exception as e:
-            state["errors"].append(f"Enrichment error: {str(e)}")
-            return state
-    
-    async def _enrich_lead(self, lead: Dict) -> Dict:
-        """Enrich a single lead with additional information"""
-        enriched = lead.copy()
-        
-        # Find contact information
-        if not enriched.get("email"):
-            enriched["email"] = await self._find_email(lead)
-            
-        # Enhance company information
-        if enriched.get("company"):
-            company_data = await self._get_company_data(enriched["company"])
-            enriched.update(company_data)
-        
-        # Calculate lead score
-        enriched["lead_score"] = self._calculate_lead_score(enriched)
-        
-        return enriched
-    
-    async def _find_email(self, lead: Dict) -> Optional[str]:
-        """Find email address for the lead"""
-        # Implement email discovery logic
-        return None
-    
-    async def _get_company_data(self, company_name: str) -> Dict:
-        """Get additional company information"""
-        # Implement company data enrichment
-        return {}
-    
-    def _calculate_lead_score(self, lead: Dict) -> float:
-        """Calculate a lead quality score"""
-        score = 0.0
-        
-        # Score based on completeness
-        if lead.get("email"):
-            score += 30
-        if lead.get("phone"):
-            score += 20
-        if lead.get("company_size"):
-            score += 15
-        if lead.get("technologies"):
-            score += 10
-        
-        # Score based on relevance (implement your scoring logic)
-        
-        return min(score, 100.0)
-
-class ValidationAgent:
-    """Agent that validates and cleans lead data"""
-    
-    def __init__(self, llm):
-        self.llm = llm
-        
-    async def execute(self, state: LeadGenState) -> LeadGenState:
-        """Validate and clean lead data"""
-        try:
-            enriched_leads = state.get("enriched_leads", [])
-            validated_leads = []
-            
-            for lead in enriched_leads:
-                if await self._validate_lead(lead):
-                    cleaned_lead = self._clean_lead_data(lead)
-                    validated_leads.append(cleaned_lead)
-            
-            state["validated_leads"] = validated_leads
-            
-            validate_msg = HumanMessage(
-                content=f"Validation completed: {len(validated_leads)} leads passed validation"
-            )
-            state["messages"].append(validate_msg)
-            
-            return state
-            
-        except Exception as e:
-            state["errors"].append(f"Validation error: {str(e)}")
-            return state
-    
-    async def _validate_lead(self, lead: Dict) -> bool:
-        """Validate a single lead"""
-        # Email validation
-        if lead.get("email") and not self._is_valid_email(lead["email"]):
-            return False
-        
-        # Required fields check
-        required_fields = ["first_name", "last_name", "company"]
-        if not all(lead.get(field) for field in required_fields):
-            return False
-        
-        # Duplicate check
-        if await self._is_duplicate(lead):
-            return False
-        
-        return True
-    
-    def _is_valid_email(self, email: str) -> bool:
-        """Validate email format"""
-        import re
-        pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
-        return re.match(pattern, email) is not None
-    
-    async def _is_duplicate(self, lead: Dict) -> bool:
-        """Check if lead is a duplicate"""
-        # Implement duplicate detection logic
-        return False
-    
-    def _clean_lead_data(self, lead: Dict) -> Dict:
-        """Clean and standardize lead data"""
-        cleaned = lead.copy()
-        
-        # Standardize names
-        if cleaned.get("first_name"):
-            cleaned["first_name"] = cleaned["first_name"].strip().title()
-        if cleaned.get("last_name"):
-            cleaned["last_name"] = cleaned["last_name"].strip().title()
-        
-        # Clean company name
-        if cleaned.get("company"):
-            cleaned["company"] = cleaned["company"].strip()
-        
-        # Standardize job titles
-        if cleaned.get("job_title"):
-            cleaned["job_title"] = self._standardize_job_title(cleaned["job_title"])
-        
-        return cleaned
-    
-    def _standardize_job_title(self, title: str) -> str:
-        """Standardize job title format"""
-        # Implement job title standardization
-        return title.strip().title()
-
-class ContactFinderAgent:
-    """Agent specialized in finding contact information"""
-    
-    def __init__(self, llm):
-        self.llm = llm
-        
-    async def execute(self, state: LeadGenState) -> LeadGenState:
-        """Find missing contact information"""
-        try:
-            validated_leads = state.get("validated_leads", [])
-            completed_leads = []
-            
-            for lead in validated_leads:
-                enhanced_lead = await self._enhance_contact_info(lead)
-                completed_leads.append(enhanced_lead)
-            
-            state["final_output"] = completed_leads
-            
-            contact_msg = HumanMessage(
-                content=f"Contact finding completed: Enhanced contact info for {len(completed_leads)} leads"
-            )
-            state["messages"].append(contact_msg)
-            
-            return state
-            
-        except Exception as e:
-            state["errors"].append(f"Contact finder error: {str(e)}")
-            return state
-    
-    async def _enhance_contact_info(self, lead: Dict) -> Dict:
-        """Find additional contact information"""
-        enhanced = lead.copy()
-        
-        # Find email if missing
-        if not enhanced.get("email") and enhanced.get("company"):
-            email = await self._guess_email(enhanced)
-            if email:
-                enhanced["email"] = email
-        
-        # Find phone number
-        if not enhanced.get("phone"):
-            phone = await self._find_phone(enhanced)
-            if phone:
-                enhanced["phone"] = phone
-        
-        return enhanced
-    
-    async def _guess_email(self, lead: Dict) -> Optional[str]:
-        """Attempt to guess email based on name and company"""
-        # Implement email guessing logic
-        return None
-    
-    async def _find_phone(self, lead: Dict) -> Optional[str]:
-        """Find phone number for the lead"""
-        # Implement phone finding logic
-        return None
-
-class OutputAgent:
-    """Agent that formats and delivers final results"""
-    
-    def __init__(self, llm):
-        self.llm = llm
-        
-    async def execute(self, state: LeadGenState) -> LeadGenState:
-        """Format and deliver final lead list"""
-        try:
-            final_leads = state.get("final_output", [])
-            
-            # Format leads according to requirements
-            formatted_leads = self._format_leads(final_leads)
-            
-            # Generate summary report
-            summary = self._generate_summary(formatted_leads)
-            
-            state["final_output"] = {
-                "leads": formatted_leads,
-                "summary": summary,
-                "total_count": len(formatted_leads),
-                "generated_at": datetime.now().isoformat()
-            }
-            
-            output_msg = HumanMessage(
-                content=f"Output completed: Delivered {len(formatted_leads)} qualified leads"
-            )
-            state["messages"].append(output_msg)
-            
-            return state
-            
-        except Exception as e:
-            state["errors"].append(f"Output error: {str(e)}")
-            return state
-    
-    def _format_leads(self, leads: List[Dict]) -> List[Dict]:
-        """Format leads for final output"""
-        formatted = []
-        
-        for lead in leads:
-            formatted_lead = {
-                "contact_info": {
-                    "first_name": lead.get("first_name"),
-                    "last_name": lead.get("last_name"),
-                    "email": lead.get("email"),
-                    "phone": lead.get("phone"),
-                    "linkedin_url": lead.get("linkedin_url")
-                },
-                "professional_info": {
-                    "job_title": lead.get("job_title"),
-                    "company": lead.get("company"),
-                    "company_size": lead.get("company_size"),
-                    "industry": lead.get("industry"),
-                    "location": lead.get("location")
-                },
-                "metadata": {
-                    "lead_score": lead.get("lead_score"),
-                    "source": lead.get("source"),
-                    "scraped_at": lead.get("scraped_at"),
-                    "technologies": lead.get("technologies")
-                }
-            }
-            formatted.append(formatted_lead)
-        
-        return formatted
-    
-    def _generate_summary(self, leads: List[Dict]) -> Dict:
-        """Generate summary statistics"""
-        if not leads:
-            return {"message": "No leads found"}
-        
-        # Calculate statistics
-        total_leads = len(leads)
-        with_email = sum(1 for lead in leads if lead["contact_info"].get("email"))
-        with_phone = sum(1 for lead in leads if lead["contact_info"].get("phone"))
-        avg_score = sum(lead["metadata"].get("lead_score", 0) for lead in leads) / total_leads
-        
-        return {
-            "total_leads": total_leads,
-            "contact_completion": {
-                "with_email": with_email,
-                "with_phone": with_phone,
-                "email_rate": round(with_email / total_leads * 100, 2),
-                "phone_rate": round(with_phone / total_leads * 100, 2)
-            },
-            "average_lead_score": round(avg_score, 2),
-            "data_quality": "High" if avg_score > 70 else "Medium" if avg_score > 50 else "Low"
-        }
-
-# Main Lead Generation Workflow
-class LeadGenerationWorkflow:
-    """Main workflow orchestrator"""
+class WebScraper:
+    """Enhanced web scraper with rate limiting and error handling"""
     
     def __init__(self):
-        self.llm =OllamaLLM(model="llama3.2:1b",temperature=0.1)
-        self.agents = {
-            "coordinator": CoordinatorAgent(self.llm),
-            "research": ResearchAgent(self.llm),
-            "scraping": ScrapingAgent(self.llm),
-            "enrichment": EnrichmentAgent(self.llm),
-            "validation": ValidationAgent(self.llm),
-            "contact_finder": ContactFinderAgent(self.llm),
-            "output": OutputAgent(self.llm)
-        }
+        self.session = requests.Session()
+        self.session.headers.update({
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36'
+        })
         
-        self.workflow = self._build_workflow()
+    def scrape_website(self, url: str, max_retries: int = 3) -> Dict[str, Any]:
+        """Scrape website with retry logic and error handling"""
+        for attempt in range(max_retries):
+            try:
+                # Random delay to avoid being blocked
+                time.sleep(random.uniform(1, 3))
+                
+                response = self.session.get(url, timeout=10)
+                response.raise_for_status()
+                
+                soup = BeautifulSoup(response.content, 'html.parser')
+                
+                # Extract various information
+                data = {
+                    'url': url,
+                    'title': self._extract_title(soup),
+                    'description': self._extract_description(soup),
+                    'emails': self._extract_emails(soup, response.text),
+                    'phones': self._extract_phones(soup, response.text),
+                    'contact_info': self._extract_contact_info(soup),
+                    'company_info': self._extract_company_info(soup),
+                    'text_content': self._extract_text_content(soup)
+                }
+                
+                return data
+                
+            except Exception as e:
+                if attempt == max_retries - 1:
+                    return {
+                        'url': url,
+                        'error': str(e),
+                        'scraped_at': datetime.now().isoformat()
+                    }
+                time.sleep(2 ** attempt)  # Exponential backoff
+        
+        return {}
     
-    def _build_workflow(self) -> StateGraph:
+    def _extract_title(self, soup: BeautifulSoup) -> str:
+        title_tag = soup.find('title')
+        return title_tag.text.strip() if title_tag else ""
+    
+    def _extract_description(self, soup: BeautifulSoup) -> str:
+        desc_tag = soup.find('meta', attrs={'name': 'description'})
+        if desc_tag:
+            return desc_tag.get('content', '')
+        
+        # Try og:description
+        og_desc = soup.find('meta', property='og:description')
+        return og_desc.get('content', '') if og_desc else ""
+    
+    def _extract_emails(self, soup: BeautifulSoup, text: str) -> List[str]:
+        import re
+        email_pattern = r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b'
+        emails = re.findall(email_pattern, text)
+        
+        # Filter out common non-business emails
+        filtered_emails = [
+            email for email in set(emails) 
+            if not any(domain in email.lower() for domain in 
+                      ['example.com', 'test.com', 'noreply', 'no-reply'])
+        ]
+        
+        return filtered_emails[:5]  # Limit to 5 emails
+    
+    def _extract_phones(self, soup: BeautifulSoup, text: str) -> List[str]:
+        import re
+        phone_patterns = [
+            r'\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}',
+            r'\+\d{1,3}[-.\s]?\d{1,4}[-.\s]?\d{1,4}[-.\s]?\d{1,9}',
+        ]
+        
+        phones = []
+        for pattern in phone_patterns:
+            phones.extend(re.findall(pattern, text))
+        
+        return list(set(phones))[:3]  # Limit to 3 phones
+    
+    def _extract_contact_info(self, soup: BeautifulSoup) -> Dict[str, str]:
+        contact_info = {}
+        
+        # Look for common contact patterns
+        contact_sections = soup.find_all(['div', 'section'], 
+                                       class_=lambda x: x and 'contact' in x.lower())
+        
+        for section in contact_sections:
+            text = section.get_text().strip()
+            if text:
+                contact_info['contact_section'] = text[:500]  # Limit length
+                break
+                
+        return contact_info
+    
+    def _extract_company_info(self, soup: BeautifulSoup) -> Dict[str, str]:
+        info = {}
+        
+        # Try to extract company name from various sources
+        h1_tags = soup.find_all('h1')
+        if h1_tags:
+            info['potential_company_name'] = h1_tags[0].get_text().strip()
+        
+        # Look for about section
+        about_sections = soup.find_all(['div', 'section'], 
+                                     class_=lambda x: x and 'about' in x.lower())
+        
+        for section in about_sections:
+            text = section.get_text().strip()
+            if text:
+                info['about_section'] = text[:300]  # Limit length
+                break
+        
+        return info
+    
+    def _extract_text_content(self, soup: BeautifulSoup) -> str:
+        # Remove script and style elements
+        for script in soup(["script", "style"]):
+            script.decompose()
+        
+        text = soup.get_text()
+        lines = (line.strip() for line in text.splitlines())
+        chunks = (phrase.strip() for line in lines for phrase in line.split("  "))
+        text = ' '.join(chunk for chunk in chunks if chunk)
+        
+        return text[:1000]  # Limit to first 1000 characters
+
+class LeadGenerator:
+    """Main lead generation orchestrator using LangGraph"""
+    
+    def __init__(self, tavily_api_key: str, openai_api_key: str):
+        self.tavily_client = TavilySearch(api_key=tavily_api_key)
+        self.llm = ChatOpenAI(
+            api_key=openai_api_key,
+            model="gpt-4",
+            temperature=0.1
+        )
+        self.scraper = WebScraper()
+        self.graph = self._build_graph()
+    
+    def _build_graph(self) -> StateGraph:
         """Build the LangGraph workflow"""
+        graph = StateGraph(LeadGeneratorState)
         
-        def should_continue(state: LeadGenState) -> str:
-            """Determine next step in workflow"""
-            current_agent = state.get("current_agent", "coordinator")
-            
-            # Check for errors
-            if state.get("errors") and len(state["errors"]) > 3:
-                return "output"
-            
-            # Check iteration limit
-            if state.get("iteration_count", 0) > 10:
-                return "output"
-            
-            # Route based on current agent and data availability
-            if current_agent == "coordinator":
-                return "research"
-            elif current_agent == "research" and state.get("raw_data"):
-                return "enrichment"
-            elif current_agent == "enrichment" and state.get("enriched_leads"):
-                return "validation"
-            elif current_agent == "validation" and state.get("validated_leads"):
-                return "contact_finder"
-            elif current_agent == "contact_finder":
-                return "output"
-            else:
-                return "coordinator"
+        # Add nodes
+        graph.add_node("search", self._search_node)
+        graph.add_node("scrape", self._scrape_node)
+        graph.add_node("process", self._process_node)
+        graph.add_node("validate", self._validate_node)
+        graph.add_node("enrich", self._enrich_node)
         
-        # Build the graph
-        workflow = StateGraph(LeadGenState)
-        
-        # Add agent nodes
-        workflow.add_node("coordinator", lambda state: asyncio.run(self.agents["coordinator"].execute(state)))
-        workflow.add_node("research", lambda state: asyncio.run(self.agents["research"].execute(state)))
-        workflow.add_node("enrichment", lambda state: asyncio.run(self.agents["enrichment"].execute(state)))
-        workflow.add_node("validation", lambda state: asyncio.run(self.agents["validation"].execute(state)))
-        workflow.add_node("contact_finder", lambda state: asyncio.run(self.agents["contact_finder"].execute(state)))
-        workflow.add_node("output", lambda state: asyncio.run(self.agents["output"].execute(state)))
+        # Add edges
+        graph.add_edge("search", "scrape")
+        graph.add_edge("scrape", "process")
+        graph.add_edge("process", "validate")
+        graph.add_edge("validate", "enrich")
+        graph.add_edge("enrich", END)
         
         # Set entry point
-        workflow.set_entry_point("coordinator")
+        graph.set_entry_point("search")
         
-        # Add conditional edges
-        workflow.add_conditional_edges("coordinator", should_continue)
-        workflow.add_conditional_edges("research", should_continue)
-        workflow.add_conditional_edges("enrichment", should_continue)
-        workflow.add_conditional_edges("validation", should_continue)
-        workflow.add_conditional_edges("contact_finder", should_continue)
-        
-        # End at output
-        workflow.add_edge("output", END)
-        
-        return workflow.compile()
+        return graph.compile()
     
-    async def generate_leads(self, criteria: LeadCriteria) -> Dict[str, Any]:
-        """Generate leads based on criteria"""
+    async def _search_node(self, state: LeadGeneratorState) -> LeadGeneratorState:
+        """Search for potential leads using Tavily"""
+        try:
+            print(f"🔍 Searching for: {state.query}")
+            
+            # Search for companies/websites
+            search_results = self.tavily_client.search(
+                query=state.query,
+                search_depth="advanced",
+                max_results=10,
+                include_domains=None,
+                exclude_domains=["linkedin.com", "facebook.com", "twitter.com"]
+            )
+            
+            state.search_results = search_results.get('results', [])
+            state.step_count += 1
+            
+            print(f"✅ Found {len(state.search_results)} search results")
+            
+        except Exception as e:
+            state.errors.append(f"Search error: {str(e)}")
+            print(f"❌ Search error: {str(e)}")
+        
+        return state
+    
+    async def _scrape_node(self, state: LeadGeneratorState) -> LeadGeneratorState:
+        """Scrape websites from search results"""
+        try:
+            print("🕷️  Scraping websites...")
+            
+            scraped_data = []
+            
+            for result in state.search_results[:5]:  # Limit to first 5 results
+                url = result.get('url')
+                if url:
+                    print(f"   Scraping: {url}")
+                    scraped = self.scraper.scrape_website(url)
+                    if scraped:
+                        # Combine search result with scraped data
+                        combined_data = {
+                            **result,
+                            **scraped,
+                            'search_snippet': result.get('content', ''),
+                            'search_title': result.get('title', '')
+                        }
+                        scraped_data.append(combined_data)
+            
+            state.scraped_data = scraped_data
+            state.step_count += 1
+            
+            print(f"✅ Scraped {len(scraped_data)} websites")
+            
+        except Exception as e:
+            state.errors.append(f"Scraping error: {str(e)}")
+            print(f"❌ Scraping error: {str(e)}")
+        
+        return state
+    
+    async def _process_node(self, state: LeadGeneratorState) -> LeadGeneratorState:
+        """Process scraped data into structured leads using LLM"""
+        try:
+            print("🤖 Processing data with AI...")
+            
+            processed_leads = []
+            
+            for data in state.scraped_data:
+                # Create prompt for LLM to extract lead information
+                prompt = self._create_processing_prompt(data)
+                
+                messages = [
+                    SystemMessage(content="You are an expert at extracting business lead information from website data."),
+                    HumanMessage(content=prompt)
+                ]
+                
+                try:
+                    response = await self.llm.ainvoke(messages)
+                    lead_info = self._parse_llm_response(response.content, data)
+                    
+                    if lead_info:
+                        processed_leads.append(lead_info)
+                
+                except Exception as e:
+                    print(f"   Error processing {data.get('url', 'unknown')}: {str(e)}")
+                    continue
+            
+            state.processed_leads = processed_leads
+            state.step_count += 1
+            
+            print(f"✅ Processed {len(processed_leads)} leads")
+            
+        except Exception as e:
+            state.errors.append(f"Processing error: {str(e)}")
+            print(f"❌ Processing error: {str(e)}")
+        
+        return state
+    
+    def _create_processing_prompt(self, data: Dict) -> str:
+        """Create prompt for LLM to process scraped data"""
+        return f"""
+Extract business lead information from the following website data:
+
+URL: {data.get('url', 'N/A')}
+Title: {data.get('title', 'N/A')}
+Description: {data.get('description', 'N/A')}
+Content Snippet: {data.get('search_snippet', 'N/A')}
+Emails Found: {', '.join(data.get('emails', []))}
+Phones Found: {', '.join(data.get('phones', []))}
+Contact Info: {data.get('contact_info', {})}
+Company Info: {data.get('company_info', {})}
+
+Please extract and return the information in this exact JSON format:
+{{
+    "company_name": "extracted company name",
+    "website": "website URL",
+    "email": "best business email or null",
+    "phone": "best business phone or null",
+    "contact_person": "contact person name or null",
+    "industry": "industry/sector",
+    "company_size": "estimated size or null",
+    "location": "location/address or null",
+    "description": "brief company description",
+    "confidence_score": 0.8
+}}
+
+Only return valid JSON. If you cannot extract meaningful business information, return null.
+"""
+    
+    def _parse_llm_response(self, response: str, original_data: Dict) -> Optional[LeadData]:
+        """Parse LLM response into LeadData object"""
+        try:
+            # Try to extract JSON from response
+            import re
+            json_match = re.search(r'\{.*\}', response, re.DOTALL)
+            
+            if not json_match:
+                return None
+            
+            lead_data = json.loads(json_match.group())
+            
+            if not lead_data or lead_data.get('company_name') is None:
+                return None
+            
+            return LeadData(
+                company_name=lead_data.get('company_name', ''),
+                website=lead_data.get('website', original_data.get('url', '')),
+                email=lead_data.get('email'),
+                phone=lead_data.get('phone'),
+                contact_person=lead_data.get('contact_person'),
+                industry=lead_data.get('industry'),
+                company_size=lead_data.get('company_size'),
+                location=lead_data.get('location'),
+                description=lead_data.get('description', ''),
+                source_url=original_data.get('url', ''),
+                confidence_score=lead_data.get('confidence_score', 0.0)
+            )
+            
+        except Exception as e:
+            print(f"   Error parsing LLM response: {str(e)}")
+            return None
+    
+    async def _validate_node(self, state: LeadGeneratorState) -> LeadGeneratorState:
+        """Validate and filter leads"""
+        try:
+            print("✅ Validating leads...")
+            
+            valid_leads = []
+            
+            for lead in state.processed_leads:
+                # Basic validation rules
+                if (lead.company_name and 
+                    len(lead.company_name.strip()) > 2 and
+                    lead.confidence_score > 0.3):
+                    
+                    valid_leads.append(lead)
+            
+            state.processed_leads = valid_leads
+            state.step_count += 1
+            
+            print(f"✅ Validated {len(valid_leads)} leads")
+            
+        except Exception as e:
+            state.errors.append(f"Validation error: {str(e)}")
+            print(f"❌ Validation error: {str(e)}")
+        
+        return state
+    
+    async def _enrich_node(self, state: LeadGeneratorState) -> LeadGeneratorState:
+        """Enrich leads with additional information"""
+        try:
+            print("🔍 Enriching leads...")
+            
+            enriched_leads = []
+            
+            for lead in state.processed_leads:
+                # Try to find additional information
+                if lead.email is None or lead.phone is None:
+                    # Search for more specific contact info
+                    try:
+                        contact_search = self.tavily_client.search(
+                            query=f"{lead.company_name} contact email phone",
+                            max_results=3
+                        )
+                        
+                        # Process contact search results
+                        # This is a simplified enrichment - you can make it more sophisticated
+                        
+                    except Exception as e:
+                        print(f"   Enrichment error for {lead.company_name}: {str(e)}")
+                
+                enriched_leads.append(lead)
+            
+            state.final_leads = enriched_leads
+            state.step_count += 1
+            
+            print(f"✅ Enriched {len(enriched_leads)} leads")
+            
+        except Exception as e:
+            state.errors.append(f"Enrichment error: {str(e)}")
+            print(f"❌ Enrichment error: {str(e)}")
+        
+        return state
+    
+    async def generate_leads(self, query: str) -> List[LeadData]:
+        """Main method to generate leads"""
+        print(f"🚀 Starting lead generation for: '{query}'")
         
         # Initialize state
-        initial_state = LeadGenState(
-            messages=[HumanMessage(content=f"Starting lead generation with criteria: {criteria.dict()}")],
-            search_query="",
-            target_criteria=criteria.dict(),
-            raw_data=[],
-            enriched_leads=[],
-            validated_leads=[],
-            final_output=[],
-            current_agent="coordinator",
-            errors=[],
-            iteration_count=0
-        )
+        initial_state = LeadGeneratorState()
+        initial_state.query = query
         
-        # Execute workflow
-        result = await self.workflow.ainvoke(initial_state)
+        # Run the graph
+        final_state = await self.graph.ainvoke(initial_state)
         
-        return result["final_output"]
+        print(f"🎉 Lead generation completed! Found {len(final_state.final_leads)} leads")
+        
+        if final_state.errors:
+            print("⚠️  Errors encountered:")
+            for error in final_state.errors:
+                print(f"   - {error}")
+        
+        return final_state.final_leads
+    
+    def save_leads_to_csv(self, leads: List[LeadData], filename: str = None):
+        """Save leads to CSV file"""
+        if not filename:
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            filename = f"leads_{timestamp}.csv"
+        
+        df = pd.DataFrame([lead.__dict__ for lead in leads])
+        df.to_csv(filename, index=False)
+        print(f"💾 Leads saved to {filename}")
 
 # Usage Example
 async def main():
-    """Example usage of the lead generation system"""
+    """Example usage of the lead generator"""
     
-    # Define search criteria
-    criteria = LeadCriteria(
-        industry=["SaaS", "Technology"],
-        job_titles=["CTO", "VP Engineering", "Head of Product"],
-        company_size="50-200",
-        location="San Francisco Bay Area",
-        technologies=["Python", "React", "AWS"]
+    # Configure your API keys
+    TAVILY_API_KEY = "your_tavily_api_key_here"
+    OPENAI_API_KEY = "your_openai_api_key_here"
+    
+    # Initialize the lead generator
+    generator = LeadGenerator(
+        tavily_api_key=TAVILY_API_KEY,
+        openai_api_key=OPENAI_API_KEY
     )
     
-    # Initialize workflow
-    lead_gen = LeadGenerationWorkflow()
+    # Generate leads for a specific query
+    query = "AI startups in San Francisco contact information"
+    leads = await generator.generate_leads(query)
     
-    # Generate leads
-    results = await lead_gen.generate_leads(criteria)
+    # Display results
+    print("\n📋 Generated Leads:")
+    print("=" * 50)
     
-    print(f"Generated {results['total_count']} leads")
-    print(f"Summary: {results['summary']}")
+    for i, lead in enumerate(leads, 1):
+        print(f"\n{i}. {lead.company_name}")
+        print(f"   Website: {lead.website}")
+        if lead.email:
+            print(f"   Email: {lead.email}")
+        if lead.phone:
+            print(f"   Phone: {lead.phone}")
+        if lead.industry:
+            print(f"   Industry: {lead.industry}")
+        if lead.location:
+            print(f"   Location: {lead.location}")
+        print(f"   Confidence: {lead.confidence_score:.2f}")
+        print(f"   Description: {lead.description[:100]}...")
+    
+    # Save to CSV
+    generator.save_leads_to_csv(leads)
 
 if __name__ == "__main__":
+    # Run the example
     asyncio.run(main())

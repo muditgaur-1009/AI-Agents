@@ -5,4 +5,6 @@ venv/
 *.faiss
 *.pkl
 *.bin
+*.db
+*.log
 
